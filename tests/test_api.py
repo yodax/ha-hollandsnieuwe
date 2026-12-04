@@ -16,6 +16,7 @@ from custom_components.hollandsnieuwe.api import (
     HollandsnieuweLogin,
     MfaChoice,
     TokenManager,
+    TokenSet,
     parse_subscription,
     subscription_label,
 )
@@ -68,7 +69,7 @@ async def test_full_login_with_sms() -> None:
     await login.async_send_code("SMS", MASKED)
     token = await login.async_submit_code(" 123456 ")
 
-    assert token == "refresh-1"
+    assert token == TokenSet("refresh-1", "access-1", 300.0)
     query = s.auth_query()
     assert query["scope"] == ["openid offline_access"]
     assert query["response_mode"] == ["query"]
@@ -108,7 +109,7 @@ async def test_wrong_code_can_be_retried() -> None:
     await login.async_send_code("SMS", MASKED)
     with pytest.raises(HollandsnieuweInvalidCode):
         await login.async_submit_code("000000")
-    assert await login.async_submit_code("123456") == "refresh-1"
+    assert (await login.async_submit_code("123456")).refresh_token == "refresh-1"
 
 
 async def test_login_without_offline_access_fails_loudly() -> None:
@@ -136,7 +137,7 @@ async def test_refresh_rotates_and_persists_before_use() -> None:
     s = FakeSession()
     s.add("POST", TOKEN_URL, FakeResponse(json_data=token_payload(2)))
     stored: list[str] = []
-    tm = TokenManager(s, "refresh-1", stored.append)
+    tm = TokenManager(s, lambda: "refresh-1", stored.append)
 
     assert await tm.async_get_access_token() == "access-2"
     assert stored == ["refresh-2"]
@@ -149,20 +150,20 @@ async def test_refresh_rotates_and_persists_before_use() -> None:
 async def test_next_refresh_uses_the_rotated_token() -> None:
     s = FakeSession()
     s.add("POST", TOKEN_URL, FakeResponse(json_data=token_payload(2)), FakeResponse(json_data=token_payload(3)))
-    stored: list[str] = []
-    tm = TokenManager(s, "refresh-1", stored.append)
+    stored: list[str] = ["refresh-1"]
+    tm = TokenManager(s, lambda: stored[-1], stored.append)
     await tm.async_get_access_token()
     tm.invalidate_access_token()
     await tm.async_get_access_token()
     sent = [c["data"]["refresh_token"] for c in s.calls_to(TOKEN_URL)]
     assert sent == ["refresh-1", "refresh-2"]  # never a spent token twice
-    assert stored == ["refresh-2", "refresh-3"]
+    assert stored == ["refresh-1", "refresh-2", "refresh-3"]
 
 
 async def test_concurrent_callers_refresh_once() -> None:
     s = FakeSession()
     s.add("POST", TOKEN_URL, FakeResponse(json_data=token_payload(2)))
-    tm = TokenManager(s, "refresh-1", lambda t: None)
+    tm = TokenManager(s, lambda: "refresh-1", lambda t: None)
     results = await asyncio.gather(*(tm.async_get_access_token() for _ in range(5)))
     assert results == ["access-2"] * 5
     assert len(s.calls_to(TOKEN_URL)) == 1
@@ -177,7 +178,7 @@ async def test_invalid_grant_is_auth_error_and_nothing_stored() -> None:
     )
     stored: list[str] = []
     with pytest.raises(HollandsnieuweAuthError):
-        await TokenManager(s, "refresh-1", stored.append).async_get_access_token()
+        await TokenManager(s, lambda: "refresh-1", stored.append).async_get_access_token()
     assert stored == []
 
 
@@ -185,7 +186,7 @@ async def test_server_error_on_refresh_is_api_error() -> None:
     s = FakeSession()
     s.add("POST", TOKEN_URL, FakeResponse(status=503, text="down"))
     with pytest.raises(HollandsnieuweApiError):
-        await TokenManager(s, "refresh-1", lambda t: None).async_get_access_token()
+        await TokenManager(s, lambda: "refresh-1", lambda t: None).async_get_access_token()
 
 
 # ------------------------------------------------------------------ data
@@ -238,7 +239,7 @@ def test_subscription_label_is_first_name_only(name, label) -> None:
 
 def api_client(s: FakeSession) -> HollandsnieuweApiClient:
     s.add("POST", TOKEN_URL, FakeResponse(json_data=token_payload(2)), FakeResponse(json_data=token_payload(3)))
-    return HollandsnieuweApiClient(s, TokenManager(s, "refresh-1", lambda t: None), "uuid-1")
+    return HollandsnieuweApiClient(s, TokenManager(s, lambda: "refresh-1", lambda t: None), "uuid-1")
 
 
 async def test_get_status_sends_required_headers_and_skips_other_types() -> None:
@@ -282,3 +283,80 @@ async def test_get_status_bad_shape_is_api_error() -> None:
     s.add("POST", GRAPHQL_URL, FakeResponse(json_data={"data": {"me": None}}))
     with pytest.raises(HollandsnieuweApiError):
         await api_client(s).async_get_status(TODAY)
+
+
+async def test_cancelled_caller_does_not_lose_the_rotated_token() -> None:
+    """HA cancels polls on reload/shutdown; the persist must still happen."""
+    gate = asyncio.Event()
+    s = FakeSession()
+    s.add("POST", TOKEN_URL, FakeResponse(json_data=token_payload(2), gate=gate))
+    stored: list[str] = ["refresh-1"]
+    tm = TokenManager(s, lambda: stored[-1], stored.append)
+
+    caller = asyncio.ensure_future(tm.async_get_access_token())
+    await asyncio.sleep(0)
+    caller.cancel()  # mid-request, after Keycloak has (notionally) rotated
+    with pytest.raises(asyncio.CancelledError):
+        await caller
+    gate.set()
+    for _ in range(5):
+        await asyncio.sleep(0)
+    assert stored[-1] == "refresh-2"
+    # A later caller (e.g. the next setup) reuses the result: no second refresh.
+    assert await tm.async_get_access_token() == "access-2"
+    assert len(s.calls_to(TOKEN_URL)) == 1
+
+
+async def test_seeded_access_token_spares_a_rotation() -> None:
+    s = FakeSession()
+    tm = TokenManager(s, lambda: "refresh-1", lambda t: None)
+    tm.seed(TokenSet("refresh-1", "access-1", 300))
+    assert await tm.async_get_access_token() == "access-1"
+    assert s.calls == []
+
+
+async def test_redirect_elsewhere_is_api_error_not_wrong_password() -> None:
+    s = FakeSession()
+    s.add("GET", AUTH_URL, FakeResponse(text=LOGIN_PAGE))
+    s.add(
+        "POST",
+        LOGIN_ACTION,
+        FakeResponse(status=302, headers={"Location": "https://login.example.invalid/required-action"}),
+    )
+    with pytest.raises(HollandsnieuweApiError, match="website"):
+        await HollandsnieuweLogin(s).async_submit_password("u", "p")
+
+
+async def test_token_endpoint_5xx_is_api_error() -> None:
+    s = login_session()
+    s._queues[("POST", TOKEN_URL)].clear()
+    s.add("POST", TOKEN_URL, FakeResponse(status=502, text="bad gateway"))
+    login = HollandsnieuweLogin(s)
+    await login.async_submit_password("u", "p")
+    await login.async_send_code("EMAIL")
+    with pytest.raises(HollandsnieuweApiError):
+        await login.async_submit_code("1")
+
+
+def test_boundary_day_picks_the_new_period() -> None:
+    item = subscription()
+    old = item["usage"]["overview"]["usagePeriodSummaries"][0]
+    new = {
+        "datePeriod": {"startDate": "2027-01-03", "endDate": "2027-02-03"},
+        "totals": {"totalData": {"units": 0}, "totalSms": {"units": 0}, "totalVoice": {"units": 0}},
+    }
+    item["usage"]["overview"]["usagePeriodSummaries"] = [new, old]
+    v = parse_subscription(item, date(2027, 1, 3))
+    assert v["bundle_refresh_date"] == date(2027, 2, 3)
+    assert v["data_used_mb"] == 0
+
+
+def test_stale_period_gives_no_negative_days() -> None:
+    v = parse_subscription(subscription(), date(2027, 3, 1))
+    assert v["days_to_bundle_refresh"] is None
+
+
+def test_non_list_summaries_do_not_crash() -> None:
+    item = subscription()
+    item["usage"]["overview"]["usagePeriodSummaries"] = {"oops": 1}
+    assert parse_subscription(item, TODAY)["data_used_mb"] is None

@@ -61,6 +61,17 @@ the login, a surname or the portal's subscription id.
   `on_refresh_token` (which writes it into the config entry) *before* using it; the
   config flow stores the token rotated by its title lookup, not the original. Never run
   a second client (a script, a second HA instance) on the same entry's token.
+- **Cancellation and reloads.** HA cancels a poll on reload, reauth and shutdown. The
+  refresh-and-persist runs as its own task that callers await through
+  `asyncio.shield()`, so a cancelled caller never loses a rotated token
+  (`test_cancelled_caller_does_not_lose_the_rotated_token`). One `TokenManager` per
+  entry lives in `hass.data` for the life of HA and reads the refresh token from the
+  entry at refresh time, so a reload joins an in-flight refresh instead of racing it.
+- The config flow seeds the access token from the code exchange, so its title lookup
+  needs no refresh (and no rotation a timeout could lose).
+- **Residual, accepted:** a refresh response lost in transit after Keycloak rotated
+  (timeout) is unrecoverable, and HA writes entry data with a ~1 s delay, so a hard
+  kill in that window keeps the spent token. Both end in a reauth (new code).
 - A dead session surfaces as `ConfigEntryAuthFailed` → HA's reauth flow (password +
   new code). The password is never stored; the entry holds `username`,
   `refresh_token` and `client_uuid`.

@@ -11,6 +11,7 @@ from .const import CONF_CLIENT_UUID, CONF_REFRESH_TOKEN, DOMAIN
 from .coordinator import HollandsnieuweCoordinator
 
 PLATFORMS: list[Platform] = [Platform.SENSOR]
+_TOKEN_MANAGERS = f"{DOMAIN}_token_managers"
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
@@ -26,7 +27,18 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             entry, data={**entry.data, CONF_REFRESH_TOKEN: token}
         )
 
-    tokens = TokenManager(session, entry.data[CONF_REFRESH_TOKEN], _store_refresh_token)
+    # One manager per entry for the life of HA, not per setup: a reload or a reauth
+    # reload then joins a refresh still in flight from before, instead of racing it
+    # with a token that refresh is about to spend. The token itself is always read
+    # from the entry, so a reauth's new token is picked up.
+    managers: dict[str, TokenManager] = hass.data.setdefault(_TOKEN_MANAGERS, {})
+    tokens = managers.get(entry.entry_id)
+    if tokens is None:
+        tokens = managers[entry.entry_id] = TokenManager(
+            session, lambda: entry.data[CONF_REFRESH_TOKEN], _store_refresh_token
+        )
+    else:
+        tokens.invalidate_access_token()
     client = HollandsnieuweApiClient(session, tokens, entry.data[CONF_CLIENT_UUID])
     coordinator = HollandsnieuweCoordinator(hass, entry, client)
     await coordinator.async_config_entry_first_refresh()
@@ -42,3 +54,8 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     if unloaded:
         hass.data[DOMAIN].pop(entry.entry_id)
     return unloaded
+
+
+async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Forget the entry's token manager when the entry is deleted."""
+    hass.data.get(_TOKEN_MANAGERS, {}).pop(entry.entry_id, None)

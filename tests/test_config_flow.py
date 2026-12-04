@@ -13,6 +13,7 @@ from custom_components.hollandsnieuwe.api import (
     HollandsnieuweAuthError,
     HollandsnieuweInvalidCode,
     MfaChoice,
+    TokenSet,
 )
 from custom_components.hollandsnieuwe.config_flow import account_title
 from custom_components.hollandsnieuwe.const import (
@@ -38,7 +39,7 @@ def login():
         inst = cls.return_value
         inst.async_submit_password = AsyncMock(return_value=MfaChoice(phones=[MASKED], email=True))
         inst.async_send_code = AsyncMock()
-        inst.async_submit_code = AsyncMock(return_value="refresh-1")
+        inst.async_submit_code = AsyncMock(return_value=TokenSet("refresh-1", "access-1", 300))
         yield inst
 
 
@@ -111,7 +112,7 @@ async def test_invalid_auth(hass, login) -> None:
 
 
 async def test_invalid_code_then_success(hass, login, status) -> None:
-    login.async_submit_code.side_effect = [HollandsnieuweInvalidCode("x"), "refresh-1"]
+    login.async_submit_code.side_effect = [HollandsnieuweInvalidCode("x"), TokenSet("refresh-1", "access-1", 300)]
     result = await _start(hass)
     result = await hass.config_entries.flow.async_configure(result["flow_id"], USER)
     result = await hass.config_entries.flow.async_configure(result["flow_id"], {"method": "EMAIL"})

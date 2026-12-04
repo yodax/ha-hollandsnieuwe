@@ -33,7 +33,7 @@
     },
     "error": {
       "invalid_auth": "E-mail address or password is wrong.",
-      "invalid_code": "That code is wrong or has expired. Try again or go back to request a new one.",
+      "invalid_code": "That code is wrong or has expired. Try again, or close this dialog and start over for a new code.",
       "cannot_connect": "Could not reach Hollandsnieuwe. Try again later."
     },
     "abort": {

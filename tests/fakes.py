@@ -10,6 +10,7 @@ real responses. Nothing is copied from a live account.
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import urllib.parse as urlparse
 from collections import deque
@@ -131,13 +132,17 @@ class FakeResponse:
         json_data: Any = None,
         headers: dict[str, str] | None = None,
         raises: BaseException | None = None,
+        gate: "asyncio.Event | None" = None,
     ) -> None:
+        self._gate = gate
         self.status = status
         self.headers = headers or {}
         self._text = text if text is not None else ("" if json_data is None else json.dumps(json_data))
         self._raises = raises
 
     async def __aenter__(self) -> FakeResponse:
+        if self._gate is not None:
+            await self._gate.wait()  # lets a test cancel the caller mid-request
         if self._raises is not None:
             raise self._raises
         return self

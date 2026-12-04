@@ -104,3 +104,17 @@ async def test_unload(hass, session) -> None:
     await hass.async_block_till_done()
     assert await hass.config_entries.async_unload(entry.entry_id)
     assert entry.state is ConfigEntryState.NOT_LOADED
+
+
+async def test_reload_uses_the_rotated_token_from_the_entry(hass, session) -> None:
+    session.add("POST", TOKEN_URL, FakeResponse(json_data=token_payload(2)), FakeResponse(json_data=token_payload(3)))
+    session.add("POST", GRAPHQL_URL, FakeResponse(json_data=status_payload()), FakeResponse(json_data=status_payload()))
+    entry = make_entry(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+
+    sent = [c["data"]["refresh_token"] for c in session.calls_to(TOKEN_URL)]
+    assert sent == ["refresh-1", "refresh-2"]  # never the spent one again
+    assert entry.data[CONF_REFRESH_TOKEN] == "refresh-3"

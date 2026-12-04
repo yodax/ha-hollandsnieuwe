@@ -33,7 +33,7 @@
     },
     "error": {
       "invalid_auth": "E-mailadres of wachtwoord klopt niet.",
-      "invalid_code": "Die code klopt niet of is verlopen. Probeer opnieuw of ga terug voor een nieuwe code.",
+      "invalid_code": "Die code klopt niet of is verlopen. Probeer opnieuw, of sluit dit venster en begin opnieuw voor een nieuwe code.",
       "cannot_connect": "Hollandsnieuwe is niet bereikbaar. Probeer het later opnieuw."
     },
     "abort": {

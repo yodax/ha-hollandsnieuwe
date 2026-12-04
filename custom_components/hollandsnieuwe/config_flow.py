@@ -15,6 +15,7 @@ from typing import Any
 import aiohttp
 import voluptuous as vol
 from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
+from homeassistant.core import callback
 from homeassistant.helpers.aiohttp_client import async_create_clientsession
 from homeassistant.helpers.selector import (
     SelectOptionDict,
@@ -32,6 +33,7 @@ from .api import (
     HollandsnieuweLogin,
     MfaChoice,
     TokenManager,
+    TokenSet,
 )
 from .const import (
     CONF_CLIENT_UUID,
@@ -114,7 +116,7 @@ class HollandsnieuweConfigFlow(ConfigFlow, domain=DOMAIN):
             await self._async_close()
             return self._show(step_id, schema, {"base": "cannot_connect"})
 
-        if isinstance(result, str):  # no MFA asked
+        if isinstance(result, TokenSet):  # no MFA asked
             return await self._async_finish(result)
         self._choice = result
         if not result.phones and not result.email:
@@ -131,9 +133,9 @@ class HollandsnieuweConfigFlow(ConfigFlow, domain=DOMAIN):
             description_placeholders=placeholders,
         )
 
-    async def _async_finish(self, refresh_token: str) -> ConfigFlowResult:
-        """Got an offline refresh token: create or update the entry."""
-        holder = {"token": refresh_token}
+    async def _async_finish(self, login_tokens: TokenSet) -> ConfigFlowResult:
+        """Got offline tokens: create or update the entry."""
+        holder = {"token": login_tokens.refresh_token}
         client_uuid = (
             self._get_reauth_entry().data[CONF_CLIENT_UUID]
             if self.source == "reauth"
@@ -141,12 +143,14 @@ class HollandsnieuweConfigFlow(ConfigFlow, domain=DOMAIN):
         )
         labels: list[str | None] = []
         if self.source != "reauth":
-            # Read the subscriptions once, for the title. Using the token rotates
-            # it, so the rotated one is what gets stored.
+            # Read the subscriptions once, for the title, with the access token the
+            # login just returned: no refresh, so no rotation that a timeout could
+            # lose. Should one happen anyway, the rotated token is what gets stored.
             assert self._session is not None
             tokens = TokenManager(
-                self._session, refresh_token, lambda t: holder.__setitem__("token", t)
+                self._session, lambda: holder["token"], lambda t: holder.__setitem__("token", t)
             )
+            tokens.seed(login_tokens)
             client = HollandsnieuweApiClient(self._session, tokens, client_uuid)
             try:
                 status = await client.async_get_status(dt_util.now().date())
@@ -167,6 +171,13 @@ class HollandsnieuweConfigFlow(ConfigFlow, domain=DOMAIN):
             title=account_title(labels, [e.title for e in self._async_current_entries()]),
             data=data,
         )
+
+    @callback
+    def async_remove(self) -> None:
+        """Flow abandoned or finished: drop the private session and its cookies."""
+        if self._session is not None:
+            self.hass.async_create_task(self._session.close())
+            self._session = None
 
     # ------------------------------------------------------------------ steps
 
