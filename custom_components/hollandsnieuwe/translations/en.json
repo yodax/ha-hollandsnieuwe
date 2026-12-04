@@ -1,0 +1,76 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Hollandsnieuwe login",
+        "description": "Log in with your Mijn Hollandsnieuwe account. Hollandsnieuwe will send a one-time code by SMS or e-mail; your password is not stored.",
+        "data": {
+          "username": "E-mail address",
+          "password": "Password"
+        }
+      },
+      "method": {
+        "title": "Where to send the code",
+        "description": "Choose where Hollandsnieuwe sends your one-time login code.",
+        "data": {
+          "method": "Send code to"
+        }
+      },
+      "code": {
+        "title": "Enter the code",
+        "description": "Enter the code Hollandsnieuwe just sent you.",
+        "data": {
+          "code": "Code"
+        }
+      },
+      "reauth_confirm": {
+        "title": "Log in again",
+        "description": "The login for {username} has expired. Enter your password; a new one-time code follows.",
+        "data": {
+          "password": "Password"
+        }
+      }
+    },
+    "error": {
+      "invalid_auth": "E-mail address or password is wrong.",
+      "invalid_code": "That code is wrong or has expired. Try again or go back to request a new one.",
+      "cannot_connect": "Could not reach Hollandsnieuwe. Try again later."
+    },
+    "abort": {
+      "already_configured": "This account is already configured.",
+      "reauth_successful": "Logged in again.",
+      "login_expired": "The login timed out. Start again."
+    }
+  },
+  "entity": {
+    "sensor": {
+      "remaining_mb": {
+        "name": "Data remaining"
+      },
+      "bundle_size_mb": {
+        "name": "Data bundle size"
+      },
+      "data_percentage": {
+        "name": "Data remaining percentage"
+      },
+      "data_used_mb": {
+        "name": "Data used this period"
+      },
+      "voice_used_min": {
+        "name": "Calling minutes used this period"
+      },
+      "sms_used": {
+        "name": "SMS used this period"
+      },
+      "days_to_bundle_refresh": {
+        "name": "Days until bundle refresh"
+      },
+      "bundle_refresh_date": {
+        "name": "Bundle refresh date"
+      },
+      "contract_end_date": {
+        "name": "Contract end date"
+      }
+    }
+  }
+}
